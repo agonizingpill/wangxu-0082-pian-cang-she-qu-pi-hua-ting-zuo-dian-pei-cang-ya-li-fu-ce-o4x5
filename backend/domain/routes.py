@@ -1,8 +1,9 @@
 """Static fitting intake, review and physical loan custody."""
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from core.access import allow
 from core.db import transaction
-from domain import pad_checkout, pressure_review, seat_inventory as inv, static_maps
+from domain import batch_loans, pad_checkout, pressure_review, seat_inventory as inv, static_maps
 
 router=APIRouter(tags=["Boat seat pad static fittings"])
 
@@ -69,3 +70,23 @@ def loan(code:inv.Code,data:pad_checkout.LoanInput,user=Depends(allow("admin")))
 def return_pad(code:inv.Code,data:pad_checkout.ReturnInput,user=Depends(allow("operator","admin"))):
     with transaction() as conn:
         return pad_checkout.reclaim(conn,inv.load(conn,code,lock=True,phase="loaned"),data,user["username"])
+
+
+@router.post("/loan-batches",status_code=201)
+def batch_recommend(data:batch_loans.BatchCreate,user=Depends(allow("admin"))):
+    with transaction() as conn:
+        return batch_loans.recommend(conn,data,user["username"])
+
+
+@router.get("/loan-batches/{code}")
+def batch_status(code:inv.Code,_user=Depends(allow("admin"))):
+    with transaction() as conn:
+        return batch_loans.get_batch(conn,code)
+
+
+@router.post("/loan-batches/{code}/confirm")
+def batch_confirm(code:inv.Code,data:batch_loans.BatchConfirm,user=Depends(allow("admin"))):
+    with transaction() as conn:
+        created,payload=batch_loans.confirm(conn,code,data,user["username"])
+    # 201 when loans are opened, 200 when a retry only replays the stored batch.
+    return JSONResponse(payload,status_code=201 if created else 200)
